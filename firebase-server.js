@@ -11,6 +11,7 @@ export const firebaseConfig = projectId && apiKey && appId ? {
   apiKey,
   appId,
   authDomain: process.env.FIREBASE_AUTH_DOMAIN || projectId + '.firebaseapp.com',
+  storageBucket: process.env.FIREBASE_STORAGE_BUCKET || projectId + '.firebasestorage.app',
   ...(messagingSenderId ? { messagingSenderId } : {})
 } : null;
 
