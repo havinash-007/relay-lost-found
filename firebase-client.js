@@ -5,6 +5,32 @@ let vapidKey;
 
 const pushTokenKey = user => 'relay.push.token.' + user.uid;
 
+// localStorage throws in private windows or when storage is blocked. The saved push token is
+// only a convenience for unsubscribing on sign-out, so storage failures are safe to ignore.
+const storage = {
+  get(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key, value) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // Ignored: see above.
+    }
+  },
+  remove(key) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Ignored: see above.
+    }
+  }
+};
+
 export function pushAvailable() {
   return Boolean(auth?.currentUser && vapidKey && window.isSecureContext &&
     'serviceWorker' in navigator && 'Notification' in window && 'PushManager' in window);
@@ -31,23 +57,21 @@ export async function enableMatchNotifications() {
   const token = await getToken(getMessaging(auth.app), { vapidKey, serviceWorkerRegistration: registration });
   if (!token || auth.currentUser !== user) throw new Error('Could not enable match notifications for this account.');
   await syncPushToken(user, token, 'register');
-  try { localStorage.setItem(pushTokenKey(user), token); }
-  catch {}
+  storage.set(pushTokenKey(user), token);
 }
 
+/** Unsubscribes this device on sign-out so the next account does not receive the previous one's alerts. */
 async function releasePushToken(user) {
-  let token;
-  try { token = localStorage.getItem(pushTokenKey(user)); }
-  catch {}
+  const token = storage.get(pushTokenKey(user));
   if (!token) return;
   try {
     await syncPushToken(user, token, 'remove');
   } catch {
+    // The server could not drop the subscription, so invalidate the token on the device instead.
     const { deleteToken, getMessaging } = await import(sdk + 'firebase-messaging.js');
     await deleteToken(getMessaging(auth.app));
   } finally {
-    try { localStorage.removeItem(pushTokenKey(user)); }
-    catch {}
+    storage.remove(pushTokenKey(user));
   }
 }
 
@@ -90,6 +114,7 @@ export async function setupGoogle({ onChange, onError }) {
     button.disabled = true;
     try {
       if (auth.currentUser) {
+        // Signing out must still work when the device cannot be unsubscribed.
         await releasePushToken(auth.currentUser).catch(() => {});
         await signOut(auth);
       } else {

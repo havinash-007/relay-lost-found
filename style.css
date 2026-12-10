@@ -121,7 +121,7 @@ input::placeholder, textarea::placeholder { color: #6d675c; }
 fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 12px 0 0; padding: 10px; min-inline-size: 0; }
 legend { font-weight: 700; font-size: 14px; }
 .error { color: #8f2523; font-weight: 700; font-size: 13px; }
-.hint { margin: 0; color: var(--muted); font-size: 12px; }
+.hint { margin: 0; color: var(--muted); font-size: 13px; }
 .hint:empty { display: none; }
 .check-fields { display: grid; gap: 8px; }
 .check-row { display: grid; grid-template-columns: 2fr 1fr; gap: 9px; }

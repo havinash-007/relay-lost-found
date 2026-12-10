@@ -10,16 +10,28 @@ const searchForm = $('search-form');
 const searchStatus = $('search-status');
 const results = $('search-results');
 const notificationButton = $('enable-notifications');
-let activeClaim;
-let searchVersion = 0;
-mountAnimatedGrid($('animated-grid'));
-let accountVersion = 0;
 const statuses = {
   pending: 'Needs verification', verified: 'Ready for pickup',
   recovered: 'Reunited', locked: 'Verification locked', closed: 'Case closed'
 };
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+const MAX_UPLOAD_BYTES = 1_500_000;
+const UPLOAD_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const UPLOAD_MAX_SIDE = 1152;
+const CAMERA_MAX_SIDE = 960;
+const AUTO_CAPTURE_ATTEMPTS = 4;
+const AUTO_CAPTURE_INTERVAL_MS = 900;
+const MIN_CHECKS = 3;
+const MAX_CHECKS = 4;
+
+// Each *Version counter is bumped when its flow is reset, so stale async results can be ignored.
+let accountVersion = 0;
+let searchVersion = 0;
+let activeClaim;
 let activeRecognition;
+
+mountAnimatedGrid($('animated-grid'));
 
 function element(tag, value, className) {
   const node = document.createElement(tag);
@@ -104,60 +116,75 @@ function itemMark(category) {
   return mark;
 }
 
-function matchCard(match, report) {
-  const card = element('article', undefined, 'card');
-  card.id = 'case-' + match.id;
+function cardHeading(match, report) {
   const heading = element('div', undefined, 'card-head');
   const summary = element('div');
   summary.append(element('h3', report.title));
   const identity = element('div', undefined, 'item-identity');
   identity.append(itemMark(report.category), summary);
   heading.append(identity, element('span', statuses[match.status], 'pill ' + match.status));
-  card.append(heading);
+  return heading;
+}
+
+function evidenceList(match) {
   const evidence = element('ul', undefined, 'evidence');
   evidence.setAttribute('aria-label', 'Match evidence');
   evidence.append(...match.evidence.map(value => element('li', value)));
-  card.append(evidence);
+  return evidence;
+}
+
+function scoreList(match) {
   const scores = element('div', undefined, 'scores');
   scores.append(scoreMeter('Report match', match.score));
   if (match.ownershipScore !== undefined) scores.append(scoreMeter('Ownership score', match.ownershipScore));
-  card.append(scores);
+  return scores;
+}
 
-  if (match.status === 'pending') {
-    const check = element('form', undefined, 'claim');
-    const questions = element('div', undefined, 'questions');
-    const answers = match.questions.map((question, index) => {
-      const label = element('label', (index + 1) + '. ' + question);
-      const input = element('input');
-      input.required = true;
-      input.maxLength = 80;
-      input.autocomplete = 'off';
-      input.placeholder = 'Your private answer';
-      label.append(input);
-      const field = element('div', undefined, 'dictation-field');
-      const voice = element('button', 'Speak answer ' + (index + 1), 'voice');
-      voice.type = 'button';
-      voice.addEventListener('click', () => dictate(input, voice, searchStatus));
-      field.append(label, voice);
-      questions.append(field);
-      return input;
-    });
-    const button = element('button', 'Check ownership', 'primary');
-    const actions = element('div', undefined, 'claim-actions');
-    actions.append(button, element('small', match.remaining + ' attempts remaining · 100% required'));
-    check.append(questions, actions);
-    check.addEventListener('submit', event => {
-      event.preventDefault();
-      updateMatch(match.id, 'verify', button, answers.map(input => input.value));
-    });
-    card.append(check);
-  }
-  if (match.status === 'verified') {
-    card.append(element('p', match.pickup, 'pickup'));
-    const button = element('button', 'Confirm item collected', 'primary');
-    button.addEventListener('click', () => updateMatch(match.id, 'recover', button));
-    card.append(button);
-  }
+function answerField(question, index) {
+  const label = element('label', (index + 1) + '. ' + question);
+  const input = element('input');
+  input.required = true;
+  input.maxLength = 80;
+  input.autocomplete = 'off';
+  input.placeholder = 'Your private answer';
+  label.append(input);
+  const field = element('div', undefined, 'dictation-field');
+  const voice = element('button', 'Speak answer ' + (index + 1), 'voice');
+  voice.type = 'button';
+  voice.addEventListener('click', () => dictate(input, voice, searchStatus));
+  field.append(label, voice);
+  return { field, input };
+}
+
+/** Form where a claimant answers the finder's private ownership questions. */
+function claimForm(match) {
+  const check = element('form', undefined, 'claim');
+  const questions = element('div', undefined, 'questions');
+  const fields = match.questions.map(answerField);
+  questions.append(...fields.map(({ field }) => field));
+  const button = element('button', 'Check ownership', 'primary');
+  const actions = element('div', undefined, 'claim-actions');
+  actions.append(button, element('small', match.remaining + ' attempts remaining · 100% required'));
+  check.append(questions, actions);
+  check.addEventListener('submit', event => {
+    event.preventDefault();
+    updateMatch(match.id, 'verify', button, fields.map(({ input }) => input.value));
+  });
+  return check;
+}
+
+function pickupDetails(match) {
+  const button = element('button', 'Confirm item collected', 'primary');
+  button.addEventListener('click', () => updateMatch(match.id, 'recover', button));
+  return [element('p', match.pickup, 'pickup'), button];
+}
+
+function matchCard(match, report) {
+  const card = element('article', undefined, 'card');
+  card.id = 'case-' + match.id;
+  card.append(cardHeading(match, report), evidenceList(match), scoreList(match));
+  if (match.status === 'pending') card.append(claimForm(match));
+  if (match.status === 'verified') card.append(...pickupDetails(match));
   return card;
 }
 
@@ -182,8 +209,9 @@ async function updateMatch(id, action, button, answers) {
     const result = data.matches.find(match => match.id === id);
     const report = data.reports.find(item => item.id === result.found);
     results.replaceChildren(matchCard(result, report));
-    searchStatus.textContent = data.error ? result.ownershipScore + '% ownership score. ' + data.error :
-      action === 'verify' ? '100% ownership score. Pickup instructions are ready.' : 'Item marked as reunited.';
+    if (data.error) searchStatus.textContent = result.ownershipScore + '% ownership score. ' + data.error;
+    else if (action === 'verify') searchStatus.textContent = '100% ownership score. Pickup instructions are ready.';
+    else searchStatus.textContent = 'Item marked as reunited.';
     const card = $('case-' + id);
     const target = card.querySelector('input, button') || card.querySelector('h3');
     target.tabIndex = 0;
@@ -193,6 +221,20 @@ async function updateMatch(id, action, button, answers) {
   } finally {
     button.disabled = false;
   }
+}
+
+/** Draws an image or video frame onto a canvas no larger than maxSide and returns a JPEG data URL. */
+function toJpeg(source, width, height, maxSide, quality) {
+  const ratio = Math.min(1, maxSide / Math.max(width, height));
+  const canvas = element('canvas');
+  canvas.width = Math.max(1, Math.round(width * ratio));
+  canvas.height = Math.max(1, Math.round(height * ratio));
+  const context = canvas.getContext('2d');
+  // JPEG has no transparency, so flatten transparent PNGs onto white instead of black.
+  context.fillStyle = '#ffffff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(source, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', quality);
 }
 
 function fileData(file) {
@@ -207,22 +249,17 @@ function fileData(file) {
 
 async function loadPhoto(file) {
   if (!file || !file.size) return '';
-  if (file.size <= 1_500_000 && ['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+  if (file.size <= MAX_UPLOAD_BYTES && UPLOAD_TYPES.includes(file.type)) {
     return fileData(file);
   }
   let image;
-  try { image = await createImageBitmap(file); }
-  catch { throw new Error('Use a JPEG, PNG, or WebP photo.'); }
   try {
-    const ratio = Math.min(1, 1152 / Math.max(image.width, image.height));
-    const canvas = element('canvas');
-    canvas.width = Math.max(1, Math.round(image.width * ratio));
-    canvas.height = Math.max(1, Math.round(image.height * ratio));
-    const context = canvas.getContext('2d');
-    context.fillStyle = '#ffffff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', .8);
+    image = await createImageBitmap(file);
+  } catch {
+    throw new Error('Use a JPEG, PNG, or WebP photo.');
+  }
+  try {
+    return toJpeg(image, image.width, image.height, UPLOAD_MAX_SIDE, 0.8);
   } finally {
     image.close();
   }
@@ -235,6 +272,17 @@ const preview = $('camera-preview');
 const captured = $('captured-photo');
 const cameraButton = $('open-camera');
 const manualCapture = $('take-photo');
+const checkFields = $('check-fields');
+const addCheck = $('add-check');
+const checksStatus = $('checks-status');
+const regenerateChecks = $('regenerate-checks');
+const reportNext = $('report-next');
+const reportDetails = $('report-details');
+const foundFields = $('found-fields');
+const reportBack = $('report-back');
+const reportTitle = $('report-title');
+const formError = $('form-error');
+
 let cameraPhoto = '';
 let detectedItem;
 let cameraStream;
@@ -243,6 +291,9 @@ let reportVersion = 0;
 let analyzingPhoto = false;
 let selectedPhoto;
 let photoReading;
+/** Step one's validated details; set while the finder is on the ownership-questions step. */
+let reportInput;
+
 function photoData() {
   if (cameraPhoto) return Promise.resolve(cameraPhoto);
   const file = photoInput.files[0];
@@ -271,13 +322,10 @@ function stopCamera() {
 
 function framePhoto() {
   if (!preview.videoWidth) return '';
-  const canvas = element('canvas');
-  const ratio = Math.min(1, 960 / Math.max(preview.videoWidth, preview.videoHeight));
-  canvas.width = Math.round(preview.videoWidth * ratio);
-  canvas.height = Math.round(preview.videoHeight * ratio);
-  canvas.getContext('2d').drawImage(preview, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL('image/jpeg', .82);
+  return toJpeg(preview, preview.videoWidth, preview.videoHeight, CAMERA_MAX_SIDE, 0.82);
 }
+
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function keepCameraPhoto(photo) {
   cameraPhoto = photo;
@@ -302,6 +350,24 @@ async function analyzeCapturedPhoto(photo, isCurrent) {
   }
 }
 
+/** Samples camera frames until the photo model recognizes an item. Returns true once one is kept. */
+async function autoCapture(version) {
+  for (let attempt = 0; attempt < AUTO_CAPTURE_ATTEMPTS; attempt += 1) {
+    await wait(AUTO_CAPTURE_INTERVAL_MS);
+    if (version !== cameraVersion) return false;
+    const photo = framePhoto();
+    if (!photo) continue;
+    const details = await request('/api/photo', { photo });
+    if (version !== cameraVersion) return false;
+    if (!details.title) continue;
+    keepCameraPhoto(photo);
+    setPhotoDetails(details);
+    form.elements.description.focus();
+    return true;
+  }
+  return false;
+}
+
 cameraButton.addEventListener('click', async () => {
   const version = ++cameraVersion;
   cameraButton.disabled = true;
@@ -322,21 +388,11 @@ cameraButton.addEventListener('click', async () => {
     manualCapture.hidden = false;
     await preview.play();
     photoStatus.textContent = 'Point the camera at the item. Relay will capture it when detected.';
-    for (let attempt = 0; attempt < 4 && version === cameraVersion; attempt += 1) {
-      await new Promise(resolve => setTimeout(resolve, 900));
-      if (version !== cameraVersion) return;
-      const photo = framePhoto();
-      if (!photo) continue;
-      const details = await request('/api/photo', { photo });
-      if (version !== cameraVersion) return;
-      if (!details.title) continue;
-      keepCameraPhoto(photo);
-      setPhotoDetails(details);
-      form.elements.description.focus();
-      return;
+    const kept = await autoCapture(version);
+    if (!kept && version === cameraVersion) {
+      photoStatus.textContent = 'No clear item detected. Reframe it or take the photo manually.';
     }
-    if (version === cameraVersion) photoStatus.textContent = 'No clear item detected. Reframe it or take the photo manually.';
-  } catch (error) {
+  } catch {
     if (version !== cameraVersion) return;
     if (cameraStream) {
       photoStatus.textContent = 'Auto-detection is unavailable. Take the photo manually or choose a file.';
@@ -381,17 +437,15 @@ dialog.addEventListener('close', () => {
   stopCamera();
 });
 
-const checkFields = $('check-fields');
-const addCheck = $('add-check');
-const checksStatus = $('checks-status');
-const regenerateChecks = $('regenerate-checks');
+/** Adds one question/answer row, optionally prefilled, and returns its question input. */
 function appendCheck(values) {
   const index = checkFields.children.length + 1;
   const row = element('div', undefined, 'check-row');
   const question = element('label', 'Question ' + index);
   const answer = element('label', 'Expected answer ' + index);
   const inputs = {};
-  for (const [label, name, min, max] of [[question, 'question', 8, 140], [answer, 'answer', 2, 80]]) {
+  const fields = [[question, 'question', 8, 140], [answer, 'answer', 2, 80]];
+  for (const [label, name, min, max] of fields) {
     const input = element('input');
     input.name = name;
     input.required = true;
@@ -407,25 +461,28 @@ function appendCheck(values) {
   }
   row.append(question, answer);
   checkFields.append(row);
-  return question.querySelector('input');
+  return inputs.question;
+}
+
+function padChecks() {
+  while (checkFields.children.length < MIN_CHECKS) appendCheck();
 }
 
 async function fillChecks(photo, notes, version) {
+  const unavailable = 'AI suggestions are unavailable. Add your own questions.';
   checksStatus.textContent = 'Writing private ownership questions from the photo…';
   try {
     const { checks } = await request('/api/checks', { photo, description: notes });
     if (version !== reportVersion) return;
     checkFields.replaceChildren();
     for (const check of checks) appendCheck(check);
-    while (checkFields.children.length < 3) appendCheck();
-    checksStatus.textContent = checks.length
-      ? 'The photo model suggested these. Edit anything before posting.'
-      : 'AI suggestions are unavailable. Add your own questions.';
+    padChecks();
+    checksStatus.textContent = checks.length ? 'The photo model suggested these. Edit anything before posting.' : unavailable;
     regenerateChecks.hidden = !checks.length;
   } catch {
     if (version !== reportVersion) return;
-    while (checkFields.children.length < 3) appendCheck();
-    checksStatus.textContent = 'AI suggestions are unavailable. Add your own questions.';
+    padChecks();
+    checksStatus.textContent = unavailable;
     regenerateChecks.hidden = true;
   }
 }
@@ -441,7 +498,7 @@ regenerateChecks.addEventListener('click', async () => {
 });
 
 addCheck.addEventListener('click', () => {
-  if (checkFields.children.length === 4) {
+  if (checkFields.children.length === MAX_CHECKS) {
     checkFields.lastElementChild.remove();
     addCheck.textContent = '＋ Add a fourth question';
     return;
@@ -450,33 +507,52 @@ addCheck.addEventListener('click', () => {
   addCheck.textContent = '− Remove fourth question';
 });
 
-const reportNext = $('report-next');
-const reportDetails = $('report-details');
-const foundFields = $('found-fields');
-const reportBack = $('report-back');
-let reportInput;
+const UNKNOWN_LOCATION = 'See report description';
+const LOCATION_PATTERN = /\b(?:found\s+(?:it\s+)?(?:at|near|by|outside|inside|in)|(?:at|near|by|outside|inside))\s+([^.!?\n,]+)/iu;
+const CATEGORY_PATTERNS = [
+  ['Electronics', /\b(?:headphones|earbuds|phone|charger|laptop|tablet|camera|cables?)\b/iu],
+  ['Bags', /\b(?:bag|backpack|tote|purse|satchel)\b/iu],
+  ['Keys', /\b(?:keys?|keyring|fob)\b/iu],
+  ['Accessories', /\b(?:watch|glasses|wallet|bracelet|ring|hat|cap)\b/iu]
+];
 
+/** Guesses a title, category and location from free text such as "found a black wallet near the gym". */
 function reportDetailsFrom(description, photoItem = undefined) {
-  const locationMatch = /\b(?:found\s+(?:it\s+)?(?:at|near|by|outside|inside|in)|(?:at|near|by|outside|inside))\s+([^.!?\n,]+)/iu.exec(description);
+  const locationMatch = LOCATION_PATTERN.exec(description);
   const label = (locationMatch ? description.slice(0, locationMatch.index) : description)
     .replace(/^(?:i\s+)?found\s+(?:(?:a|an|the)\s+)?/iu, '').split(/[.!?\n]/u)[0].trim();
-  const categories = [
-    ['Electronics', /\b(?:headphones|earbuds|phone|charger|laptop|tablet|camera|cables?)\b/iu],
-    ['Bags', /\b(?:bag|backpack|tote|purse|satchel)\b/iu],
-    ['Keys', /\b(?:keys?|keyring|fob)\b/iu],
-    ['Accessories', /\b(?:watch|glasses|wallet|bracelet|ring|hat|cap)\b/iu]
-  ];
-  const category = categories.find(([, pattern]) => pattern.test(label))?.[0] || 'Other';
+  const category = CATEGORY_PATTERNS.find(([, pattern]) => pattern.test(label))?.[0] || 'Other';
   return {
     title: photoItem?.title || (label || description).slice(0, 80),
     category: photoItem?.category || category,
-    location: locationMatch?.[1].trim().slice(0, 100) || 'See report description'
+    location: locationMatch?.[1].trim().slice(0, 100) || UNKNOWN_LOCATION
   };
+}
+
+/** Returns the report dialog to its first step (photo and notes). */
+function showDetailsStep() {
+  reportInput = undefined;
+  reportDetails.hidden = false;
+  foundFields.hidden = foundFields.disabled = true;
+  reportTitle.textContent = 'Report a found item';
+  reportNext.textContent = 'Continue';
+  reportBack.hidden = true;
+  formError.textContent = '';
+}
+
+function showChecksStep() {
+  stopCamera();
+  foundFields.hidden = foundFields.disabled = false;
+  reportDetails.hidden = true;
+  reportBack.hidden = false;
+  reportTitle.textContent = 'Make it claimable';
+  regenerateChecks.hidden = true;
+  checkFields.replaceChildren();
 }
 
 $('open-report').addEventListener('click', () => {
   form.reset();
-  reportInput = undefined;
+  showDetailsStep();
   cameraPhoto = '';
   detectedItem = undefined;
   analyzingPhoto = false;
@@ -484,16 +560,10 @@ $('open-report').addEventListener('click', () => {
   visionDescription.hidden = true;
   captured.removeAttribute('src');
   cameraButton.textContent = 'Open camera';
-  reportDetails.hidden = false;
-  foundFields.hidden = foundFields.disabled = true;
-  $('report-title').textContent = 'Report a found item';
-  reportNext.textContent = 'Continue';
-  reportBack.hidden = true;
   checkFields.replaceChildren();
   addCheck.textContent = '＋ Add a fourth question';
   checksStatus.textContent = '';
   regenerateChecks.hidden = true;
-  $('form-error').textContent = '';
   photoStatus.textContent = $('voice-status').textContent = '';
   notice.textContent = '';
   dialog.showModal();
@@ -501,58 +571,52 @@ $('open-report').addEventListener('click', () => {
 });
 document.querySelector('[data-close]').addEventListener('click', () => dialog.close());
 reportBack.addEventListener('click', () => {
-  reportInput = undefined;
-  foundFields.hidden = foundFields.disabled = true;
-  reportDetails.hidden = false;
-  $('report-title').textContent = 'Report a found item';
-  reportNext.textContent = 'Continue';
-  reportBack.hidden = true;
-  $('form-error').textContent = '';
+  showDetailsStep();
   form.elements.description.focus();
 });
+
+/** Step one: validate the photo and notes, then ask the photo model for ownership questions. */
+async function submitDetails(version) {
+  if (analyzingPhoto) throw new Error('Wait for photo analysis to finish.');
+  const notes = form.elements.description.value.trim();
+  if (notes.length < 5) throw new Error('Tell us where you found the item.');
+  const description = [notes, detectedItem?.description].filter(Boolean).join(' ').slice(0, 600);
+  const photo = await photoData();
+  if (version !== reportVersion) return;
+  if (!photo) throw new Error('Take or choose a photo first.');
+  const item = reportDetailsFrom(notes, detectedItem);
+  if (item.location === UNKNOWN_LOCATION) item.location = notes.slice(0, 100);
+  reportInput = { type: 'found', ...item, description, when: new Date().toISOString(), photo };
+  showChecksStep();
+  await fillChecks(photo, description, version);
+  if (version !== reportVersion) return;
+  reportNext.textContent = 'Post found item';
+  checkFields.querySelector('input')?.focus();
+}
+
+/** Step two: post the found report with its ownership questions. */
+async function submitFoundReport(version) {
+  reportNext.textContent = 'Posting…';
+  reportBack.disabled = true;
+  const checks = [...checkFields.children].map(row => {
+    const [question, answer] = row.querySelectorAll('input');
+    return { question: question.value, answer: answer.value };
+  });
+  await request('/api/report', { ...reportInput, checks, pickup: form.elements.pickup.value });
+  if (version !== reportVersion) return;
+  dialog.close();
+  notice.textContent = 'Found item posted. It can now appear in relevant searches.';
+}
+
 form.addEventListener('submit', async event => {
   event.preventDefault();
   const version = reportVersion;
   reportNext.disabled = true;
-  $('form-error').textContent = '';
+  formError.textContent = '';
   try {
-    if (!reportInput) {
-      if (analyzingPhoto) throw new Error('Wait for photo analysis to finish.');
-      const notes = form.elements.description.value.trim();
-      if (notes.length < 5) throw new Error('Tell us where you found the item.');
-      const description = [notes, detectedItem?.description].filter(Boolean).join(' ').slice(0, 600);
-      const photo = await photoData();
-      if (version !== reportVersion) return;
-      if (!photo) throw new Error('Take or choose a photo first.');
-      const item = reportDetailsFrom(notes, detectedItem);
-      if (item.location === 'See report description') item.location = notes.slice(0, 100);
-      reportInput = { type: 'found', ...item,
-        description, when: new Date().toISOString(), photo };
-      stopCamera();
-      foundFields.hidden = foundFields.disabled = false;
-      reportDetails.hidden = true;
-      reportBack.hidden = false;
-      $('report-title').textContent = 'Make it claimable';
-      regenerateChecks.hidden = true;
-      checkFields.replaceChildren();
-      await fillChecks(photo, description, version);
-      if (version !== reportVersion) return;
-      reportNext.textContent = 'Post found item';
-      checkFields.querySelector('input')?.focus();
-      return;
-    }
-    reportNext.textContent = 'Posting…';
-    reportBack.disabled = true;
-    const checks = [...checkFields.children].map(row => {
-      const [question, answer] = row.querySelectorAll('input');
-      return { question: question.value, answer: answer.value };
-    });
-    await request('/api/report', { ...reportInput, checks, pickup: form.elements.pickup.value });
-    if (version !== reportVersion) return;
-    dialog.close();
-    notice.textContent = 'Found item posted. It can now appear in relevant searches.';
+    await (reportInput ? submitFoundReport(version) : submitDetails(version));
   } catch (error) {
-    if (version === reportVersion) $('form-error').textContent = error.message;
+    if (version === reportVersion) formError.textContent = error.message;
   } finally {
     reportBack.disabled = false;
     reportNext.disabled = false;
@@ -610,65 +674,74 @@ searchDialog.addEventListener('close', () => {
 $('speak-search').addEventListener('click', event =>
   dictate(searchForm.elements.description, event.currentTarget, searchStatus));
 
+/**
+ * Disables `button` while `task` runs and shows any error in the search status,
+ * unless the search was reset in the meantime.
+ */
+async function searchAction(button, version, task) {
+  button.disabled = true;
+  try {
+    await task();
+  } catch (error) {
+    if (version === searchVersion) searchStatus.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function watchButton(description, version) {
+  const save = element('button', 'Save report and watch for matches', 'secondary');
+  save.addEventListener('click', () => searchAction(save, version, async () => {
+    await request('/api/report', {
+      type: 'lost', ...reportDetailsFrom(description), description,
+      when: new Date().toISOString(), watch: true
+    });
+    if (version !== searchVersion) return;
+    results.replaceChildren();
+    searchStatus.textContent = 'Saved. New matches will appear in Match inbox.';
+  }));
+  return save;
+}
+
+function candidateRow(candidate, description, version) {
+  const row = element('article', undefined, 'search-result');
+  const name = element('div');
+  name.append(element('h3', candidate.title), element('small', candidate.score + '% report match'));
+  const claim = element('button', 'Check ownership', 'secondary');
+  claim.type = 'button';
+  claim.addEventListener('click', () => searchAction(claim, version, async () => {
+    const match = await request('/api/claim', { id: candidate.id, description });
+    if (version === searchVersion) showClaim(match, candidate);
+  }));
+  row.append(name, claim);
+  return row;
+}
+
+function resultCount(count) {
+  if (!count) return 'No relevant matches found. Try adding the brand, color, or a distinctive detail.';
+  return count === 1 ? '1 possible match.' : count + ' possible matches.';
+}
+
 searchForm.addEventListener('submit', async event => {
   event.preventDefault();
   clearSearch();
   const version = searchVersion;
   const description = searchForm.elements.description.value;
-  const button = event.submitter;
+  const button = event.submitter || searchForm.querySelector('[type="submit"]');
   button.disabled = true;
+  results.setAttribute('aria-busy', 'true');
   searchStatus.textContent = 'Looking for matches…';
   try {
     const { candidates } = await request('/api/search', { description });
     if (version !== searchVersion) return;
-    searchStatus.textContent = candidates.length
-      ? (candidates.length === 1 ? '1 possible match.' : candidates.length + ' possible matches.')
-      : 'No relevant matches found. Try adding the brand, color, or a distinctive detail.';
-    if (!candidates.length) {
-      const save = element('button', 'Save report and watch for matches', 'secondary');
-      save.addEventListener('click', async () => {
-        save.disabled = true;
-        try {
-          await request('/api/report', {
-            type: 'lost', ...reportDetailsFrom(description), description,
-            when: new Date().toISOString(), watch: true
-          });
-          if (version !== searchVersion) return;
-          results.replaceChildren();
-          searchStatus.textContent = 'Saved. New matches will appear in Match inbox.';
-        } catch (error) {
-          if (version === searchVersion) searchStatus.textContent = error.message;
-        } finally {
-          save.disabled = false;
-        }
-      });
-      results.append(save);
-    }
-    for (const candidate of candidates) {
-      const row = element('article', undefined, 'search-result');
-      const name = element('div');
-      name.append(element('h3', candidate.title), element('small', candidate.score + '% report match'));
-      const claim = element('button', 'Check ownership', 'secondary');
-      claim.type = 'button';
-      claim.addEventListener('click', async () => {
-        claim.disabled = true;
-        try {
-          const match = await request('/api/claim', { id: candidate.id, description });
-          if (version !== searchVersion) return;
-          showClaim(match, candidate);
-        } catch (error) {
-          if (version === searchVersion) searchStatus.textContent = error.message;
-        } finally {
-          claim.disabled = false;
-        }
-      });
-      row.append(name, claim);
-      results.append(row);
-    }
+    searchStatus.textContent = resultCount(candidates.length);
+    if (!candidates.length) results.append(watchButton(description, version));
+    results.append(...candidates.map(candidate => candidateRow(candidate, description, version)));
   } catch (error) {
     if (version === searchVersion) searchStatus.textContent = error.message;
   } finally {
     button.disabled = false;
+    results.removeAttribute('aria-busy');
   }
 });
 

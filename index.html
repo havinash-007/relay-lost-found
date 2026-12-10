@@ -4,24 +4,27 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Relay · Campus Lost &amp; Found</title>
+  <meta name="description" content="Relay matches lost and found items on campus and verifies ownership with private questions before pickup.">
+  <meta name="theme-color" content="#604091">
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <main id="main" class="choice-home">
+  <a class="skip" href="#main">Skip to main content</a>
+  <main id="main" class="choice-home" tabindex="-1">
     <div id="animated-grid" class="animated-grid" aria-hidden="true"></div>
     <div class="choice-wrap">
       <section class="relay-panel" aria-labelledby="relay-title">
       <div class="ribbon" aria-hidden="true"></div>
-      <img class="relay-wordmark" src="/relay-logo.png" alt="Relay">
+      <img class="relay-wordmark" src="/relay-logo.png" alt="Relay" width="540" height="145" decoding="async">
       <h1 id="relay-title">Campus lost<br><em>&amp; found.</em></h1>
       <p class="home-intro">Report what you found or describe what you lost. Relay helps match items with their owners.</p>
       <div class="choice-actions">
-        <button class="icon-choice" id="open-report">
+        <button type="button" class="icon-choice" id="open-report" aria-haspopup="dialog">
           <span class="illustration-piece lens-piece shiny-button" aria-hidden="true"><i class="camera-glyph"></i></span>
-          <span>Lost any item</span>
+          <span>I found an item</span>
         </button>
-        <button class="icon-choice" id="open-search">
+        <button type="button" class="icon-choice" id="open-search" aria-haspopup="dialog">
           <span class="illustration-piece finder-piece shiny-button" aria-hidden="true"><i class="search-glyph"></i></span>
           <span>Find my item</span>
         </button>
@@ -32,18 +35,18 @@
   </main>
   <dialog id="report-dialog" aria-labelledby="report-title">
     <form id="report-form">
-      <div class="dialog-heading"><h2 id="report-title"></h2><button class="icon-button" type="button" data-close aria-label="Close report">×</button></div>
+      <div class="dialog-heading"><h2 id="report-title">Report a found item</h2><button class="icon-button" type="button" data-close aria-label="Close report">×</button></div>
       <div class="voice-first" id="report-details">
         <div class="camera-stage">
           <button type="button" class="secondary" id="open-camera">Open camera</button>
-          <video id="camera-preview" autoplay playsinline muted hidden></video>
+          <video id="camera-preview" autoplay playsinline muted hidden aria-label="Live camera preview"></video>
           <img id="captured-photo" alt="Captured item" hidden>
           <button type="button" class="secondary" id="take-photo" hidden>Take photo now</button>
         </div>
         <label class="photo-choice">Or choose a photo <input name="photo" type="file" accept="image/jpeg,image/png,image/webp"></label>
         <p class="hint" id="photo-status" role="status"></p>
         <div id="vision-description" class="notice" aria-live="polite" hidden></div>
-        <label>Where did you find it? <textarea name="description" required minlength="5" maxlength="600" rows="3" placeholder="At the library entrance, beside the return desk. Add any other details."></textarea></label>
+        <label>Where did you find it? <textarea name="description" required minlength="5" maxlength="600" rows="3" aria-describedby="vision-description voice-status form-error" placeholder="At the library entrance, beside the return desk. Add any other details."></textarea></label>
         <button type="button" class="primary voice-main mic-button" id="speak-notes" aria-label="Dictate location and details"><span class="mic-glyph" aria-hidden="true"></span></button>
         <p class="hint" id="voice-status" role="status"></p>
       </div>
@@ -54,7 +57,7 @@
         <div class="full check-fields" id="check-fields"></div>
         <button type="button" class="add-check full" id="add-check">＋ Add a fourth question</button>
         <button type="button" class="secondary full" id="regenerate-checks" hidden>Ask the photo model for new questions</button>
-        <label class="full">Pickup instructions <input name="pickup" required maxlength="180" placeholder="Library reception"></label>
+        <label class="full">Pickup instructions <input name="pickup" required maxlength="180" autocomplete="off" placeholder="Library reception"></label>
       </fieldset>
       <p id="form-error" class="error" role="alert"></p>
       <button type="button" class="secondary" id="report-back" hidden>Back</button>
@@ -65,11 +68,11 @@
     <div class="dialog-heading"><h2 id="search-title">Find my item</h2><button class="icon-button" type="button" id="close-search" aria-label="Close search">×</button></div>
     <form id="search-form" class="voice-first">
       <button class="primary voice-main mic-button" type="button" id="speak-search" aria-label="Start dictation" autofocus><span class="mic-glyph" aria-hidden="true"></span></button>
-      <label>Describe what you lost <textarea name="description" minlength="5" maxlength="600" rows="3" required placeholder="Black Sony headphones in a hard case"></textarea></label>
+      <label>Describe what you lost <textarea name="description" minlength="5" maxlength="600" rows="3" required aria-describedby="search-status" placeholder="Black Sony headphones in a hard case"></textarea></label>
       <button class="secondary" type="submit">Find matches</button>
     </form>
     <p class="notice" id="search-status" role="status"></p>
-    <div id="search-results"></div>
+    <section id="search-results" aria-label="Search results"></section>
     <div class="search-account account-controls">
       <button type="button" class="secondary" id="match-inbox">Match inbox</button>
       <button type="button" class="secondary" id="enable-notifications" hidden>Enable match alerts</button>

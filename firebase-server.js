@@ -51,9 +51,20 @@ async function adminServices() {
   return services;
 }
 
+/** The caller's Google sign-in is missing, expired or not allowed (HTTP 401). */
 export class AuthError extends Error {}
+/** Account features are not configured on this host (HTTP 503). */
 export class ServiceUnavailable extends Error {}
 
+/** Each account may keep push subscriptions on this many devices. */
+const MAX_DEVICES = 5;
+/** Firestore `in` queries accept at most 30 values. */
+const OWNER_QUERY_BATCH = 30;
+
+/**
+ * Resolves a `Bearer <Firebase ID token>` header to the shared campus workspace.
+ * @returns {Promise<{id: string, db: object, document: object} | null>} null for anonymous requests
+ */
 export async function accountWorkspace(authorization) {
   if (!authorization) return null;
   const token = /^Bearer ([A-Za-z0-9._-]{1,8192})$/.exec(authorization)?.[1];
@@ -73,9 +84,10 @@ export async function accountWorkspace(authorization) {
   return { id, db, document: db.collection('relayWorkspaces').doc('campus-v1') };
 }
 
+/** Registers or removes one device's push token, keeping only the account's most recent devices. */
 export async function updatePushSubscription(account, token, action) {
   if (!pushConfig) throw new Error('Match notifications are not configured.');
-  if (typeof token !== 'string' || !/^[A-Za-z0-9_:\-]{20,4096}$/.test(token) ||
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_:-]{20,4096}$/.test(token) ||
       !['register', 'remove'].includes(action)) throw new Error('Invalid notification subscription.');
 
   const subscriptions = account.db.collection('relayPushSubscriptions');
@@ -90,18 +102,19 @@ export async function updatePushSubscription(account, token, action) {
     const registered = await transaction.get(subscriptions.where('owner', '==', account.id));
     const others = registered.docs.filter(item => item.id !== digest)
       .sort((a, b) => (b.data().updatedAt || 0) - (a.data().updatedAt || 0));
-    for (const stale of others.slice(4)) transaction.delete(stale.ref);
+    for (const stale of others.slice(MAX_DEVICES - 1)) transaction.delete(stale.ref);
     transaction.set(subscription, { owner: account.id, token, updatedAt: Date.now() });
   });
 }
 
+/** Notifies the given owners' devices of a new match and prunes tokens the browser has revoked. */
 export async function sendMatchPushes(account, owners) {
   if (!pushConfig || !account || !owners.length) return;
   const { app } = await adminServices();
   const { getMessaging } = await import('firebase-admin/messaging');
   const subscriptions = account.db.collection('relayPushSubscriptions');
-  for (let offset = 0; offset < owners.length; offset += 30) {
-    const group = owners.slice(offset, offset + 30);
+  for (let offset = 0; offset < owners.length; offset += OWNER_QUERY_BATCH) {
+    const group = owners.slice(offset, offset + OWNER_QUERY_BATCH);
     const registered = await subscriptions.where('owner', 'in', group).get();
     if (registered.empty) continue;
     const delivery = await getMessaging(app).sendEachForMulticast({

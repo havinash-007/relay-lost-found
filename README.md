@@ -2,6 +2,33 @@
 
 Relay is a campus lost-and-found app. It matches reports, verifies ownership with private questions, and shows pickup instructions after all answers are correct.
 
+## The problem
+
+Campus lost-and-found desks rely on paper logs and noticeboards. Owners rarely find out that their item was handed in. Desks cannot easily tell the real owner from someone who just read the notice. Anything posted publicly, such as a photo of a wallet, also helps a stranger claim it.
+
+## How Relay solves it
+
+| Need | What Relay does |
+| --- | --- |
+| Report a found item in seconds | **I found an item** opens the camera. Gemini recognizes the item and fills in its title, category and description. The finder only says where they found it, by typing or by voice. |
+| Stop strangers from claiming items | The finder sets 3–4 private ownership questions, drafted by Gemini from details in the photo. Answers are hashed with scrypt and never stored or sent back in plain text. Pickup instructions appear only after 100% of the answers match. A claim locks after three wrong attempts. |
+| Help owners find their item | **Find my item** takes a spoken or typed description. Gemini ranks it semantically against found reports, with a local keyword matcher as fallback. Search results show only titles, never private details. |
+| Tell owners when an item turns up | An unmatched search can be saved. Relay matches it against later found reports using category, time, place, text and photo evidence. It then notifies the owner by web push and in the **Match inbox**. |
+| Keep accounts separate | Google sign-in through Firebase. Each claim belongs to the account that opened it, so a finder can never answer their own questions. |
+| Work for everyone | Voice input with a typing fallback, keyboard and screen-reader support, a skip link, live status messages, and reduced motion when the device asks for it. |
+
+## Project structure
+
+| File | Purpose |
+| --- | --- |
+| `server.js` | HTTP server: static assets (gzip, ETag), JSON API routes, security headers, rate limiting, workspace storage |
+| `cases.js` | Pure domain logic: validation, matching and ranking, ownership verification, client snapshots |
+| `gemini.js` | Optional Gemini features: photo description, ownership question drafts, semantic search |
+| `firebase-server.js` | Google sign-in verification, Firestore workspace, push subscriptions |
+| `rate-limit.js` | In-memory fixed-window rate limiter |
+| `app.js`, `firebase-client.js`, `index.html`, `style.css` | Browser app |
+| `*.test.js` | `node:test` suites for every server module, including end-to-end HTTP tests |
+
 ## Run locally
 
 Use Node.js 22 or later.
@@ -11,7 +38,7 @@ npm ci
 npm start
 ```
 
-Open http://127.0.0.1:4173. With no Firebase configuration, Relay runs the seeded, browser-specific demo. Run `npm test` to check matching, ownership, and report validation.
+Open http://127.0.0.1:4173. With no Firebase configuration, Relay runs the seeded, browser-specific demo. Run `npm test` to check matching, ownership, report validation, Gemini fallbacks, push subscriptions and the HTTP API. Run `npm run coverage` for a coverage report, `npm run lint` for ESLint, or `npm run check` for lint and tests together.
 
 ## Configure Google services
 
@@ -39,7 +66,7 @@ gcloud run deploy relay --source . --project $relayProject --region $relayRegion
   --set-env-vars $relaySettings --set-secrets 'GEMINI_API_KEY=relay-gemini-key:1'
 ```
 
-The public revision is reachable in a browser. Access is gated by Google sign-in and the Firestore rules, not by Cloud Run invoker authorization. Test the two-account flow locally against the configured Firebase project first. Put quotas or rate limits on paid AI endpoints before exposing access. Add the deployed hostname to Firebase Authentication's authorized domains. [Cloud Run source deployment](https://cloud.google.com/run/docs/deploying-source-code) · [Cloud Run container contract](https://cloud.google.com/run/docs/container-contract)
+The public revision is reachable in a browser. Access is gated by Google sign-in and the Firestore rules, not by Cloud Run invoker authorization. Test the two-account flow locally against the configured Firebase project first. Relay rate-limits each client to `RELAY_RATE_LIMIT` API calls per minute (default 60), and half that for the paid AI endpoints. The counters are in memory, so set Cloud Run quotas as well when running more than one instance. Add the deployed hostname to Firebase Authentication's authorized domains. [Cloud Run source deployment](https://cloud.google.com/run/docs/deploying-source-code) · [Cloud Run container contract](https://cloud.google.com/run/docs/container-contract)
 
 ## Render deployment
 
@@ -57,8 +84,8 @@ The free instance sleeps when idle; the first request after a pause waits for it
 ## Verify the demo
 
 - **Local replay.** Use **Find my item** and search for **black Sony headphones**. The demo answers are **blue moon**, **orange**, and **AK**. Verify that the pickup instructions appear after submitting all three. Search for **green umbrella** to see the empty state.
-- **Shared Firebase flow.** On separate browser profiles, sign in to Relay with two Google accounts. With account A, search for a distinctive item absent from the workspace and save the unmatched report. With account B, open **Lost any item**, capture or choose a matching photo, enter where it was found, then add private questions and pickup details. With account A, verify the notification or open **Match inbox**. Answer the private questions and confirm pickup. Check that account B cannot act on account A's claim.
-- **Camera.** In a supported browser, first allow camera permission. **Lost any item** should open the camera immediately. Verify that the captured item description appears before the required location and details field. Continue and confirm the three ownership questions arrive prefilled from the photo; edit one, then post. Repeat with denied permission to check the photo-picker fallback.
+- **Shared Firebase flow.** On separate browser profiles, sign in to Relay with two Google accounts. With account A, search for a distinctive item absent from the workspace and save the unmatched report. With account B, open **I found an item**, capture or choose a matching photo, enter where it was found, then add private questions and pickup details. With account A, verify the notification or open **Match inbox**. Answer the private questions and confirm pickup. Check that account B cannot act on account A's claim.
+- **Camera.** In a supported browser, first allow camera permission. **I found an item** should open the camera immediately. Verify that the captured item description appears before the required location and details field. Continue and confirm the three ownership questions arrive prefilled from the photo; edit one, then post. Repeat with denied permission to check the photo-picker fallback.
 - **Cloud and permissions.** Confirm the runtime writes to Firestore, a signed-out browser cannot access the shared workspace, unrelated searches return no items, and push payloads contain no description, location, or answers.
 
 The shared campus workspace is a single Firestore document in this prototype. It is suited to a small judging demo. It will need per-report and per-match documents before sustained use. Relay saves photo-derived attributes and a fingerprint. It does not keep the original image. Voice input uses browser dictation where supported and has a typing fallback.
