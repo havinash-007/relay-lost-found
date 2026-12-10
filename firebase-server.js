@@ -1,0 +1,98 @@
+import { createHash } from 'node:crypto';
+
+const projectId = process.env.FIREBASE_PROJECT_ID;
+const apiKey = process.env.FIREBASE_API_KEY;
+const appId = process.env.FIREBASE_APP_ID;
+const messagingSenderId = process.env.FIREBASE_MESSAGING_SENDER_ID || appId?.match(/^1:(\d+):web:/)?.[1];
+const vapidKey = process.env.FIREBASE_VAPID_KEY;
+
+export const firebaseConfig = projectId && apiKey && appId ? {
+  projectId,
+  apiKey,
+  appId,
+  authDomain: process.env.FIREBASE_AUTH_DOMAIN || projectId + '.firebaseapp.com',
+  ...(messagingSenderId ? { messagingSenderId } : {})
+} : null;
+
+export const authFrameOrigin = firebaseConfig ? 'https://' + firebaseConfig.authDomain : '';
+export const pushConfig = firebaseConfig && messagingSenderId && vapidKey ? { vapidKey } : null;
+let services;
+async function adminServices() {
+  if (!services) {
+    services = (async () => {
+      const { initializeApp } = await import('firebase-admin/app');
+      const { getAuth } = await import('firebase-admin/auth');
+      const { getFirestore } = await import('firebase-admin/firestore');
+      const app = initializeApp({ projectId });
+      return { app, auth: getAuth(app), db: getFirestore(app) };
+    })();
+  }
+  return services;
+}
+
+export class AuthError extends Error {}
+
+export async function accountWorkspace(authorization) {
+  if (!authorization) return null;
+  const token = /^Bearer ([A-Za-z0-9._-]{1,8192})$/.exec(authorization)?.[1];
+  if (!firebaseConfig || !token) throw new AuthError('Google sign-in is unavailable.');
+  const { auth, db } = await adminServices();
+  let account;
+  try {
+    account = await auth.verifyIdToken(token);
+  } catch {
+    throw new AuthError('Google sign-in expired. Sign in again to continue.');
+  }
+  if (account.firebase.sign_in_provider !== 'google.com') {
+    throw new AuthError('Sign in with Google to access your account.');
+  }
+  const id = createHash('sha256').update(account.uid).digest('hex');
+  return { id, db, document: db.collection('relayWorkspaces').doc('campus-v1') };
+}
+
+export async function updatePushSubscription(account, token, action) {
+  if (!pushConfig) throw new Error('Match notifications are not configured.');
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_:\-]{20,4096}$/.test(token) ||
+      !['register', 'remove'].includes(action)) throw new Error('Invalid notification subscription.');
+
+  const subscriptions = account.db.collection('relayPushSubscriptions');
+  const digest = createHash('sha256').update(token).digest('hex');
+  const subscription = subscriptions.doc(digest);
+  await account.db.runTransaction(async transaction => {
+    const current = await transaction.get(subscription);
+    if (action === 'remove') {
+      if (current.data()?.owner === account.id) transaction.delete(subscription);
+      return;
+    }
+    const registered = await transaction.get(subscriptions.where('owner', '==', account.id));
+    const others = registered.docs.filter(item => item.id !== digest)
+      .sort((a, b) => (b.data().updatedAt || 0) - (a.data().updatedAt || 0));
+    for (const stale of others.slice(4)) transaction.delete(stale.ref);
+    transaction.set(subscription, { owner: account.id, token, updatedAt: Date.now() });
+  });
+}
+
+export async function sendMatchPushes(account, owners) {
+  if (!pushConfig || !account || !owners.length) return;
+  const { app } = await adminServices();
+  const { getMessaging } = await import('firebase-admin/messaging');
+  const subscriptions = account.db.collection('relayPushSubscriptions');
+  for (let offset = 0; offset < owners.length; offset += 30) {
+    const group = owners.slice(offset, offset + 30);
+    const registered = await subscriptions.where('owner', 'in', group).get();
+    if (registered.empty) continue;
+    const delivery = await getMessaging(app).sendEachForMulticast({
+      tokens: registered.docs.map(item => item.data().token),
+      data: { type: 'relay-match' },
+      webpush: { headers: { TTL: '3600' } }
+    });
+    await Promise.all(delivery.responses.map(async (result, index) => {
+      if (result.error?.code !== 'messaging/registration-token-not-registered') return;
+      const used = registered.docs[index];
+      await account.db.runTransaction(async transaction => {
+        const latest = await transaction.get(used.ref);
+        if (latest.updateTime?.isEqual(used.updateTime)) transaction.delete(used.ref);
+      });
+    }));
+  }
+}

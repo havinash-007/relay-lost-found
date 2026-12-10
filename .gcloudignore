@@ -1,0 +1,17 @@
+**
+!.gcloudignore
+!.dockerignore
+!Dockerfile
+!package.json
+!package-lock.json
+!server.js
+!cases.js
+!firebase-server.js
+!firebase-client.js
+!firebase-messaging-sw.js
+!index.html
+!app.js
+!style.css
+!motion-components.js
+!relay-logo.png
+!relay-headphones.jpg
