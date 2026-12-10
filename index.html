@@ -49,9 +49,11 @@
       </div>
       <fieldset id="found-fields" class="fields" hidden disabled>
         <legend>Private ownership check</legend>
-        <p class="full hint">Ask about details an owner would know. Use a short, specific answer for each question.</p>
+        <p class="full hint">The photo model drafts these from the item. Keep, edit, or regenerate them, then say where the owner can collect it.</p>
+        <p class="full hint" id="checks-status" role="status"></p>
         <div class="full check-fields" id="check-fields"></div>
         <button type="button" class="add-check full" id="add-check">＋ Add a fourth question</button>
+        <button type="button" class="secondary full" id="regenerate-checks" hidden>Ask the photo model for new questions</button>
         <label class="full">Pickup instructions <input name="pickup" required maxlength="180" placeholder="Library reception"></label>
       </fieldset>
       <p id="form-error" class="error" role="alert"></p>

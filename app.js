@@ -383,11 +383,14 @@ dialog.addEventListener('close', () => {
 
 const checkFields = $('check-fields');
 const addCheck = $('add-check');
-function appendCheck() {
+const checksStatus = $('checks-status');
+const regenerateChecks = $('regenerate-checks');
+function appendCheck(values) {
   const index = checkFields.children.length + 1;
   const row = element('div', undefined, 'check-row');
   const question = element('label', 'Question ' + index);
   const answer = element('label', 'Expected answer ' + index);
+  const inputs = {};
   for (const [label, name, min, max] of [[question, 'question', 8, 140], [answer, 'answer', 2, 80]]) {
     const input = element('input');
     input.name = name;
@@ -396,11 +399,46 @@ function appendCheck() {
     input.maxLength = max;
     input.autocomplete = 'off';
     label.append(input);
+    inputs[name] = input;
+  }
+  if (values) {
+    inputs.question.value = values.question;
+    inputs.answer.value = values.answer;
   }
   row.append(question, answer);
   checkFields.append(row);
   return question.querySelector('input');
 }
+
+async function fillChecks(photo, notes, version) {
+  checksStatus.textContent = 'Writing private ownership questions from the photo…';
+  try {
+    const { checks } = await request('/api/checks', { photo, description: notes });
+    if (version !== reportVersion) return;
+    checkFields.replaceChildren();
+    for (const check of checks) appendCheck(check);
+    while (checkFields.children.length < 3) appendCheck();
+    checksStatus.textContent = checks.length
+      ? 'The photo model suggested these. Edit anything before posting.'
+      : 'AI suggestions are unavailable. Add your own questions.';
+    regenerateChecks.hidden = !checks.length;
+  } catch {
+    if (version !== reportVersion) return;
+    while (checkFields.children.length < 3) appendCheck();
+    checksStatus.textContent = 'AI suggestions are unavailable. Add your own questions.';
+    regenerateChecks.hidden = true;
+  }
+}
+
+regenerateChecks.addEventListener('click', async () => {
+  if (!reportInput) return;
+  regenerateChecks.disabled = true;
+  try {
+    await fillChecks(reportInput.photo, reportInput.description, reportVersion);
+  } finally {
+    regenerateChecks.disabled = false;
+  }
+});
 
 addCheck.addEventListener('click', () => {
   if (checkFields.children.length === 4) {
@@ -453,6 +491,8 @@ $('open-report').addEventListener('click', () => {
   reportBack.hidden = true;
   checkFields.replaceChildren();
   addCheck.textContent = '＋ Add a fourth question';
+  checksStatus.textContent = '';
+  regenerateChecks.hidden = true;
   $('form-error').textContent = '';
   photoStatus.textContent = $('voice-status').textContent = '';
   notice.textContent = '';
@@ -489,13 +529,16 @@ form.addEventListener('submit', async event => {
       reportInput = { type: 'found', ...item,
         description, when: new Date().toISOString(), photo };
       stopCamera();
-      if (!checkFields.children.length) for (let i = 0; i < 3; i += 1) appendCheck();
       foundFields.hidden = foundFields.disabled = false;
       reportDetails.hidden = true;
       reportBack.hidden = false;
       $('report-title').textContent = 'Make it claimable';
+      regenerateChecks.hidden = true;
+      checkFields.replaceChildren();
+      await fillChecks(photo, description, version);
+      if (version !== reportVersion) return;
       reportNext.textContent = 'Post found item';
-      checkFields.querySelector('input').focus();
+      checkFields.querySelector('input')?.focus();
       return;
     }
     reportNext.textContent = 'Posting…';

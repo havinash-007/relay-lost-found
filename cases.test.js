@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { advance, canClaim, discover, findCandidates, rank, readPhoto, seed, snapshot, startClaim, validate } from './cases.js';
+import { advance, canClaim, cleanChecks, discover, findCandidates, rank, readPhoto, seed, snapshot, startClaim, validate } from './cases.js';
 
 test('matching considers category, time, location, text and photo evidence', () => {
   const { reports: [lost, found] } = seed();
@@ -73,6 +73,27 @@ test('invalid reports and uploads are rejected, repeated guesses are locked', ()
   }
   assert.equal(match.status, 'locked');
   assert.throws(() => advance(state, match, 'verify', ['blue moon', 'orange', 'AK']));
+});
+
+test('photo-model ownership suggestions are cleaned, bounded and deduplicated', () => {
+  const cleaned = cleanChecks([
+    { question: '  What color is the zipper   pull? ', answer: ' orange ' },
+    { question: 'What color is the zipper pull?', answer: 'orange' },
+    { question: 'Short?', answer: 'x' },
+    { question: 'What initials are written inside the lid?', answer: 'AK' },
+    { question: 'What material is the outer case?', answer: 'hard plastic' },
+    { question: 'What sticker is on the case?', answer: 'moon' }
+  ]);
+  assert.deepEqual(cleaned, [
+    { question: 'What color is the zipper pull?', answer: 'orange' },
+    { question: 'What initials are written inside the lid?', answer: 'AK' },
+    { question: 'What material is the outer case?', answer: 'hard plastic' }
+  ]);
+  assert.deepEqual(cleanChecks(null), []);
+  assert.deepEqual(cleanChecks('nope'), []);
+  assert.throws(() => validate({ type: 'found', category: 'Keys', when: new Date().toISOString(),
+    title: 'Keys', location: 'Gate', description: 'Two keys',
+    pickup: 'Desk', checks: [{ question: 'ok question here?', answer: 'a' }] }));
 });
 
 test('a saved lost report matches a later found report across accounts', () => {

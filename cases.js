@@ -137,6 +137,21 @@ export function validate(input) {
   return report;
 }
 
+export function cleanChecks(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  return value.flatMap(item => {
+    const question = typeof item?.question === 'string' ? item.question.trim().replace(/\s+/gu, ' ') : '';
+    const answer = typeof item?.answer === 'string' ? item.answer.trim().replace(/\s+/gu, ' ') : '';
+    if (question.length < 8 || question.length > 140 || answer.length < 2 || answer.length > 80 ||
+        normalize(answer).length < 2) return [];
+    const key = normalize(question);
+    if (!key || seen.has(key)) return [];
+    seen.add(key);
+    return [{ question, answer }];
+  }).slice(0, 3);
+}
+
 export function readPhoto(value) {
   if (value == null || value === '') return null;
   const match = typeof value === 'string' && /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
