@@ -15,7 +15,7 @@ process.on('uncaughtException', error => {
 });
 
 const port = Number(process.env.PORT || 4173);
-const hosted = Boolean(process.env.K_SERVICE || process.env.RENDER);
+const hosted = Boolean(process.env.K_SERVICE || process.env.RENDER || process.env.VERCEL);
 const folder = process.env.RELAY_DATA || 'data';
 mkdirSync(folder, { recursive: true });
 const key = process.env.GEMINI_API_KEY;
@@ -192,7 +192,7 @@ async function withWorkspace(req, res, account, change) {
   return result;
 }
 
-createServer(async (req, res) => {
+export async function handler(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   const pushPolicy = pushConfig ? " https://firebaseinstallations.googleapis.com https://fcmregistrations.googleapis.com" : '';
   const firebasePolicy = firebaseConfig ? "; script-src 'self' https://www.gstatic.com https://apis.google.com; " +
@@ -332,4 +332,8 @@ createServer(async (req, res) => {
     const serverFault = Boolean(error.code);
     send(res, serverFault ? 500 : 400, { error: serverFault ? 'Could not save this request.' : error.message });
   }
-}).listen(port, hosted ? '0.0.0.0' : '127.0.0.1', () => console.log('Relay listening on port ' + port));
+}
+
+if (!process.env.VERCEL) {
+  createServer(handler).listen(port, hosted ? '0.0.0.0' : '127.0.0.1', () => console.log('Relay listening on port ' + port));
+}
