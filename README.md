@@ -41,6 +41,19 @@ gcloud run deploy relay --source . --project $relayProject --region $relayRegion
 
 The public revision is reachable in a browser. Access is gated by Google sign-in and the Firestore rules, not by Cloud Run invoker authorization. Test the two-account flow locally against the configured Firebase project first. Put quotas or rate limits on paid AI endpoints before exposing access. Add the deployed hostname to Firebase Authentication's authorized domains. [Cloud Run source deployment](https://cloud.google.com/run/docs/deploying-source-code) · [Cloud Run container contract](https://cloud.google.com/run/docs/container-contract)
 
+## Render deployment
+
+Render runs the included Dockerfile. Render sets `PORT` itself and marks the service with `RENDER=true`, which makes Relay listen on `0.0.0.0`, trust `https://` origins, and set secure cookies.
+
+Set these environment variables on the service:
+
+- `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`, `FIREBASE_APP_ID`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_VAPID_KEY`
+- `GEMINI_API_KEY` (store it as a secret) and optional `GEMINI_MODEL`
+
+For Firestore and push, add the service-account JSON as a Render secret file and set `GOOGLE_APPLICATION_CREDENTIALS` to its mount path, for example `/etc/secrets/relay-service-account.json`. Grant that account **Cloud Datastore User** and **Firebase Cloud Messaging API Admin**. Add the Render hostname to Firebase Authentication's authorized domains so Google sign-in works there.
+
+The free instance sleeps when idle; the first request after a pause waits for it to wake.
+
 ## Verify the demo
 
 - **Local replay.** Use **Find my item** and search for **black Sony headphones**. The demo answers are **blue moon**, **orange**, and **AK**. Verify that the pickup instructions appear after submitting all three. Search for **green umbrella** to see the empty state.
