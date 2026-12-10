@@ -4,8 +4,15 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { advance, canClaim, categories, cleanChecks, discover, findCandidates, readPhoto, seed, snapshot, startClaim, upgradeDemo, validate } from './cases.js';
 import {
-  accountWorkspace, authFrameOrigin, AuthError, firebaseConfig, pushConfig, sendMatchPushes, updatePushSubscription
+  accountWorkspace, authFrameOrigin, AuthError, firebaseConfig, pushConfig, ServiceUnavailable, sendMatchPushes, updatePushSubscription
 } from './firebase-server.js';
+
+process.on('unhandledRejection', error => {
+  console.warn('Relay request failed outside a handler.', error?.code || error?.message || 'unknown');
+});
+process.on('uncaughtException', error => {
+  console.warn('Relay server error.', error?.code || error?.message || 'unknown');
+});
 
 const port = Number(process.env.PORT || 4173);
 const hosted = Boolean(process.env.K_SERVICE || process.env.RENDER);
@@ -316,6 +323,10 @@ createServer(async (req, res) => {
   } catch (error) {
     if (error instanceof AuthError) {
       send(res, 401, { error: error.message });
+      return;
+    }
+    if (error instanceof ServiceUnavailable) {
+      send(res, 503, { error: error.message });
       return;
     }
     const serverFault = Boolean(error.code);

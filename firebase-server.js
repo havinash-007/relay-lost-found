@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 
 const projectId = process.env.FIREBASE_PROJECT_ID;
 const apiKey = process.env.FIREBASE_API_KEY;
@@ -17,6 +20,20 @@ export const firebaseConfig = projectId && apiKey && appId ? {
 
 export const authFrameOrigin = firebaseConfig ? 'https://' + firebaseConfig.authDomain : '';
 export const pushConfig = firebaseConfig && messagingSenderId && vapidKey ? { vapidKey } : null;
+const credentialPaths = [
+  process.env.GOOGLE_APPLICATION_CREDENTIALS,
+  process.env.APPDATA ? join(process.env.APPDATA, 'gcloud', 'application_default_credentials.json') : undefined,
+  join(homedir(), '.config', 'gcloud', 'application_default_credentials.json')
+].filter(Boolean);
+
+// Admin SDK calls fail after a long metadata timeout when the host has no credentials at
+// all, so check first and answer immediately instead.
+function adminCredentialsPresent() {
+  return Boolean(process.env.FIRESTORE_EMULATOR_HOST || process.env.K_SERVICE ||
+    process.env.GCE_METADATA_HOST || process.env.GOOGLE_CLOUD_PROJECT) ||
+    credentialPaths.some(path => existsSync(path));
+}
+
 let services;
 async function adminServices() {
   if (!services) {
@@ -26,17 +43,22 @@ async function adminServices() {
       const { getFirestore } = await import('firebase-admin/firestore');
       const app = initializeApp({ projectId });
       return { app, auth: getAuth(app), db: getFirestore(app) };
-    })();
+    })().catch(error => {
+      console.warn('Relay admin services unavailable.', error?.code || error?.message || 'unknown');
+      throw new ServiceUnavailable('Account features are unavailable on this server.');
+    });
   }
   return services;
 }
 
 export class AuthError extends Error {}
+export class ServiceUnavailable extends Error {}
 
 export async function accountWorkspace(authorization) {
   if (!authorization) return null;
   const token = /^Bearer ([A-Za-z0-9._-]{1,8192})$/.exec(authorization)?.[1];
   if (!firebaseConfig || !token) throw new AuthError('Google sign-in is unavailable.');
+  if (!adminCredentialsPresent()) throw new ServiceUnavailable('Account features are unavailable on this server.');
   const { auth, db } = await adminServices();
   let account;
   try {
